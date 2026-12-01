@@ -73,6 +73,8 @@ export interface ThreadSummary {
   title: string;
   created_at: string;
   updated_at: string;
+  /** The saved database this conversation asks about; null (or absent on old servers) = sample. */
+  connection_id?: string | null;
 }
 
 export interface StoredRun {
@@ -203,4 +205,92 @@ export interface DataProfile {
     rows_used: number;
     scores: { feature: string; score: number }[];
   } | null;
+}
+
+// --- your own databases (api/app/api/connections.py) ----------------------------------------
+
+export type TlsMode = "verify-full" | "require";
+
+/** What the add form sends (POST /api/connections/test, POST /api/connections). */
+export interface ConnectionInput {
+  engine: "postgres";
+  name: string;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  schema: string;
+  tls_mode: TlsMode;
+  notes: string;
+}
+
+/** One safety check of a test or re-check. */
+export interface ConnectionCheck {
+  id: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface TestReport {
+  ok: boolean;
+  /** Where it stopped: the host was refused, the login failed, or a safety check failed. */
+  stage: "host" | "connect" | "checks";
+  message: string;
+  checks: ConnectionCheck[];
+  server_version: string | null;
+  table_count: number;
+  skipped_tables: string[];
+  /** SQL for an admin that creates a read-only user, when the given one is not read-only. */
+  fix_script: string | null;
+}
+
+/** A saved connection as the owner sees it. Never includes the password. */
+export interface ConnectionPublic {
+  connection_id: string;
+  engine: string;
+  name: string;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  schema: string;
+  tls_mode: TlsMode;
+  notes: string;
+  usable: boolean;
+  checks: ConnectionCheck[];
+  checked_at: string;
+  table_count: number;
+  skipped_tables: string[];
+  created_at: string;
+  /** Set while it is in the recycle bin. */
+  deleted_at: string | null;
+  /** When the recycle bin deletes it for good. */
+  purge_at: string | null;
+}
+
+export interface ConnectionList {
+  /** False when the server has no encryption key: the feature is off. */
+  enabled: boolean;
+  trash_days: number;
+  max_connections?: number;
+  connections: ConnectionPublic[];
+}
+
+/** columns are [name, type, nullable, note] tuples, as stored. */
+export interface CatalogTable {
+  name: string;
+  /** -1 = unknown (views). */
+  approx_rows: number;
+  description: string;
+  kind: string;
+  keys: string[];
+  columns: [string, string, boolean, string][];
+}
+
+export interface ConnectionCatalog {
+  schema?: string;
+  tables?: CatalogTable[];
+  /** Tables the agent cannot query (names that need quoting, over the limit). */
+  skipped?: string[];
 }

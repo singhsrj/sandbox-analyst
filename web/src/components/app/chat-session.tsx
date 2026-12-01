@@ -2,7 +2,7 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { MenuIcon } from "lucide-react";
+import { DatabaseIcon, MenuIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Conversation,
@@ -18,10 +18,11 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApprovalBook, awaitingApproval } from "@/lib/approvals";
 import { getToken } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/config";
-import type { AnalystMessage, ApprovalDecision, ReplaySummary } from "@/lib/types";
+import type { AnalystMessage, ApprovalDecision, ConnectionPublic, ReplaySummary } from "@/lib/types";
 import { ApprovalContext } from "./approval-card";
 import { ArtifactPanel } from "./artifact-panel";
 import { AssistantTurn, organize } from "./assistant-turn";
@@ -43,6 +44,25 @@ interface ChatSessionProps {
   onOpenMenu: () => void;
   /** Injected in tests; the browser's fetch otherwise. */
   fetchImpl?: typeof fetch;
+  /** The saved database this conversation asks about; null = the sample data. */
+  connectionId?: string | null;
+  /** Its name, for the badge and the empty page. */
+  sourceName?: string | null;
+  /** Saved databases that pass their checks: offered before the first question. */
+  sources?: ConnectionPublic[];
+  onChangeSource?: (connectionId: string | null) => void;
+  /** Open the data sources panel, at one source when given. */
+  onOpenSources?: (connectionId?: string) => void;
+}
+
+const SAMPLE = "sample";
+
+/** Which source the next request names; the transport reads it when it builds the request. */
+class SourceRef {
+  constructor(public id: string | null) {}
+  set(id: string | null) {
+    this.id = id;
+  }
 }
 
 // 401 (sign in again) or 403 (no access code yet): the workspace opens the right dialog.
@@ -59,7 +79,10 @@ function browserTimezone(): { timezone?: string } {
 }
 
 /** The server answers errors with {"detail": "..."}; the SDK hands us that raw text. */
-export function friendlyError(error: Error): { message: string; authProblem: boolean } {
+// The conversation's own database is gone, refused, or no longer safe: fixable under Data sources.
+const SOURCE_PROBLEM = /data source|failed its last check|no longer read-only|can no longer be read/i;
+
+export function friendlyError(error: Error): { message: string; authProblem: boolean; sourceProblem: boolean } {
   let message = error.message;
   try {
     const parsed = JSON.parse(message) as { detail?: unknown };
@@ -69,7 +92,7 @@ export function friendlyError(error: Error): { message: string; authProblem: boo
   }
   if (/failed to fetch|networkerror|load failed/i.test(message))
     message = "Can't reach the server. Check your connection and try again.";
-  return { message, authProblem: AUTH_PROBLEM.test(message) };
+  return { message, authProblem: AUTH_PROBLEM.test(message), sourceProblem: SOURCE_PROBLEM.test(message) };
 }
 
 export function ChatSession({
@@ -85,7 +108,17 @@ export function ChatSession({
   onTurnFinished,
   onOpenMenu,
   fetchImpl,
+  connectionId = null,
+  sourceName = null,
+  sources = [],
+  onChangeSource,
+  onOpenSources,
 }: ChatSessionProps) {
+  // Read by the transport when it builds a request, so a change of source needs no new transport.
+  const [source] = useState(() => new SourceRef(connectionId));
+  useEffect(() => {
+    source.set(connectionId);
+  }, [source, connectionId]);
   // Read by the transport when it builds the next request (see lib/approvals.ts).
   const [book] = useState(() => new ApprovalBook());
   const [strict, setStrict] = useState(false);
@@ -117,13 +150,15 @@ export function ChatSession({
               messages: messages.slice(-1),
               trigger,
               ...(book.strict ? { approval_mode: "strict" } : {}),
+              // Binds a new conversation to the source; repeating it later is harmless.
+              ...(source.id ? { connection_id: source.id } : {}),
               ...browserTimezone(),
             },
             headers,
           };
         },
       }),
-    [fetchImpl, book],
+    [fetchImpl, book, source],
   );
 
   const { messages, sendMessage, status, stop, error, clearError, addToolApprovalResponse } =
@@ -225,10 +260,11 @@ export function ChatSession({
             {replay ? <ReplayBanner replay={replay} /> : null}
             {empty ? (
               <EmptyState
-                examples={examples}
+                examples={connectionId ? [] : examples}
                 onPick={send}
-                replays={replays}
+                replays={connectionId ? [] : replays}
                 onOpenReplay={onOpenReplay}
+                sourceName={connectionId ? (sourceName ?? "your database") : null}
               />
             ) : (
               messages.map((message, index) => {
@@ -279,11 +315,29 @@ export function ChatSession({
                 className="flex items-start justify-between gap-3 rounded-sm border border-destructive/40 px-3 py-2 text-sm"
               >
                 <span className="text-destructive">{failure.message}</span>
-                <Button variant="ghost" size="xs" onClick={() => clearError()}>
-                  Dismiss
-                </Button>
+                <span className="flex shrink-0 gap-1">
+                  {failure.sourceProblem && onOpenSources ? (
+                    <Button variant="outline" size="xs" onClick={() => onOpenSources(connectionId ?? undefined)}>
+                      Open data sources
+                    </Button>
+                  ) : null}
+                  <Button variant="ghost" size="xs" onClick={() => clearError()}>
+                    Dismiss
+                  </Button>
+                </span>
               </div>
             ) : null}
+            {/* Outside the composer's form: the form is reset after each question, which would
+                also reset the picker's hidden native select. */}
+            {replay ? null : (
+              <SourceChooser
+                locked={!empty}
+                connectionId={connectionId}
+                sourceName={sourceName}
+                sources={sources}
+                onChange={onChangeSource}
+              />
+            )}
             {replay ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border bg-card px-3 py-2.5">
                 <span className="text-sm text-muted-foreground">
@@ -307,7 +361,9 @@ export function ChatSession({
                     paused
                       ? "Approve or reject the query above to continue"
                       : canRunLive
-                        ? "Ask about revenue, customers, returns…"
+                        ? connectionId
+                          ? "Ask about your data…"
+                          : "Ask about revenue, customers, returns…"
                         : "Ask a question (you will be asked to sign in)"
                   }
                   disabled={paused}
@@ -353,38 +409,93 @@ export function ChatSession({
   );
 }
 
+/**
+ * Which data a new conversation asks about. Once the first question is sent the conversation is
+ * bound to it for life, so the picker becomes a label.
+ */
+function SourceChooser({
+  locked,
+  connectionId,
+  sourceName,
+  sources,
+  onChange,
+}: {
+  locked: boolean;
+  connectionId: string | null;
+  sourceName: string | null;
+  sources: ConnectionPublic[];
+  onChange?: (connectionId: string | null) => void;
+}) {
+  if (locked || !onChange || sources.length === 0) {
+    if (!connectionId) return null;
+    return (
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="thread-source">
+        <DatabaseIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="sr-only">Data source: </span>
+        <span className="max-w-[16rem] truncate">{sourceName ?? "your database"}</span>
+      </span>
+    );
+  }
+  // A picked source that has since failed its check or been deleted falls back to the sample.
+  const value = connectionId && sources.some((s) => s.connection_id === connectionId) ? connectionId : SAMPLE;
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <span aria-hidden="true">Asking about</span>
+      <Select value={value} onValueChange={(v) => onChange(v === SAMPLE ? null : v)}>
+        <SelectTrigger size="sm" aria-label="Data source" className="max-w-[14rem] min-w-0 rounded-sm text-xs text-foreground">
+          <DatabaseIcon aria-hidden="true" />
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={SAMPLE}>Sample data</SelectItem>
+          {sources.map((s) => (
+            <SelectItem key={s.connection_id} value={s.connection_id}>
+              {s.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 function EmptyState({
   examples,
   onPick,
   replays,
   onOpenReplay,
+  sourceName,
 }: {
   examples: string[];
   onPick: (q: string) => void;
   replays: ReplaySummary[];
   onOpenReplay?: (id: string) => void;
+  /** Set when the conversation asks about the person's own database. */
+  sourceName: string | null;
 }) {
   return (
     <div className="py-4 md:py-10">
       <h1 className="max-w-[22ch] text-3xl font-semibold tracking-tight text-balance">
-        Ask a question about the shop&apos;s data.
+        {sourceName ? `Ask a question about ${sourceName}.` : "Ask a question about the shop's data."}
       </h1>
       <p className="mt-3 max-w-[58ch] leading-7 text-muted-foreground">
         An analyst agent plans the work, queries the database read-only, analyses the result in an
         isolated sandbox, and shows every step it took, so you can check the numbers yourself.
       </p>
-      <ul className="mt-8 divide-y border-y" aria-label="Example questions">
-        {examples.map((question) => (
-          <li key={question}>
-            <button
-              onClick={() => onPick(question)}
-              className="w-full px-1 py-3 text-left text-[15px] leading-6 hover:bg-muted/60"
-            >
-              {question}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {examples.length > 0 ? (
+        <ul className="mt-8 divide-y border-y" aria-label="Example questions">
+          {examples.map((question) => (
+            <li key={question}>
+              <button
+                onClick={() => onPick(question)}
+                className="w-full px-1 py-3 text-left text-[15px] leading-6 hover:bg-muted/60"
+              >
+                {question}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {replays.length > 0 && onOpenReplay ? (
         <section className="mt-10" aria-labelledby="recorded-runs">
           <h2 id="recorded-runs" className="text-sm font-semibold">
