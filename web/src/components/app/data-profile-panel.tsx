@@ -18,6 +18,8 @@ interface DataProfilePanelProps {
   /** Which dataset to describe ("sample" for the shop data). */
   dataset: string;
   onClose: () => void;
+  /** Shown under the header: lets the person switch to one of their own databases. */
+  chooser?: React.ReactNode;
 }
 
 type Loaded = { dataset: string; profile: DataProfile } | { dataset: string; error: string };
@@ -33,7 +35,7 @@ const SECTIONS = [
 ] as const;
 
 /** Statistical profile of the data, shown beside the chat so both can be read at once. */
-export function DataProfilePanel({ dataset, onClose }: DataProfilePanelProps) {
+export function DataProfilePanel({ dataset, onClose, chooser }: DataProfilePanelProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [tableName, setTableName] = useState<string | null>(null);
 
@@ -86,6 +88,7 @@ export function DataProfilePanel({ dataset, onClose }: DataProfilePanelProps) {
           <XIcon />
         </Button>
       </header>
+      {chooser}
 
       {profile ? (
         <nav aria-label="Profile sections" className="flex gap-3 overflow-x-auto border-b px-4 py-2 text-xs">
