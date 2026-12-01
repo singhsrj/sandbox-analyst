@@ -24,6 +24,8 @@ interface DataSourcesPanelProps {
   onNeedAccess: (reason?: string) => void;
   /** Reload the list (and the conversations, which follow their source into the recycle bin). */
   onChanged: () => void;
+  /** Start a new conversation about one saved database. */
+  onAsk: (connectionId: string) => void;
   onClose: () => void;
 }
 
@@ -104,6 +106,7 @@ function Body({
   onRequestSignIn,
   onNeedAccess,
   onChanged,
+  onAsk,
   onTrash,
   onRestore,
 }: DataSourcesPanelProps & { onTrash: (c: ConnectionPublic) => void; onRestore: (c: ConnectionPublic) => void }) {
@@ -156,6 +159,7 @@ function Body({
         onNeedAccess={onNeedAccess}
         onChanged={onChanged}
         onDelete={onTrash}
+        onAsk={(connection) => onAsk(connection.connection_id)}
       />
     );
 
