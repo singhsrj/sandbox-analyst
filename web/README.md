@@ -40,6 +40,10 @@ WEB_URL=http://localhost:3100 node e2e/smoke.mjs
 # Without a model: serve a recorded real run (access code: demo)
 node e2e/mock-api.mjs 8010 &
 ACCESS_CODE=demo node e2e/smoke.mjs
+
+# Panels beside the chat, signed out (mock API + next dev on :3100)
+node e2e/profile.mjs
+node e2e/sources.mjs
 ```
 
 ## Security notes

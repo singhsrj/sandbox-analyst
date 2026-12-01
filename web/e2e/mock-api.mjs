@@ -80,6 +80,7 @@ createServer(async (req, res) => {
     ] }, cors);
   if (url.pathname === "/api/schema") return send(res, 200, schema, cors);
   if (url.pathname === "/api/profiles/sample") return send(res, 200, JSON.parse(sampleProfile), cors);
+  if (url.pathname === "/api/replays") return send(res, 200, { replays: [] }, cors);
   if (url.pathname === "/api/session")
     return body?.code === CODE
       ? send(res, 200, { token: TOKEN, expires_at: Math.floor(Date.now() / 1000) + 7200, client_id: body.client_id ?? "mock-client-0001" }, cors)

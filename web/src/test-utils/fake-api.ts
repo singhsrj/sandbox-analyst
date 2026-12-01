@@ -3,7 +3,7 @@
  * and the SSE body is the REAL recorded agent run (see scripts/dump_chunks.py).
  */
 import fixture from "../../test-fixtures/chunks.json";
-import type { DataProfile } from "@/lib/types";
+import type { ConnectionCatalog, ConnectionPublic, DataProfile, TestReport } from "@/lib/types";
 
 type Chunk = Record<string, unknown>;
 const runs = fixture as unknown as Record<string, Chunk[]>;
@@ -115,6 +115,72 @@ export const SAMPLE_PROFILE: DataProfile = {
   },
 };
 
+// --- your own databases (api/app/api/connections.py) --------------------------------------
+
+export const CONNECTION_ID = "3f2b8c1e-5a6d-4e7f-9a0b-1c2d3e4f5a6b";
+
+const ALL_CHECKS_PASS = [
+  "tls", "not_superuser", "no_create_role", "no_write_roles", "schema", "no_schema_create",
+  "no_table_writes", "readable_tables",
+].map((id) => ({ id, ok: true, detail: "" }));
+
+export const OK_REPORT: TestReport = {
+  ok: true,
+  stage: "checks",
+  message: "Connected. The user is read-only.",
+  checks: ALL_CHECKS_PASS,
+  server_version: "16.4",
+  table_count: 2,
+  skipped_tables: ["MixedCase"],
+  fix_script: null,
+};
+
+export const REFUSED_REPORT: TestReport = {
+  ok: false,
+  stage: "checks",
+  message: "This user can change data. Connect with a read-only user.",
+  checks: ALL_CHECKS_PASS.map((c) =>
+    c.id === "no_table_writes" ? { ...c, ok: false, detail: "Can INSERT into public.orders." } : c,
+  ),
+  server_version: "16.4",
+  table_count: 2,
+  skipped_tables: [],
+  fix_script: "CREATE ROLE analyst_ro LOGIN PASSWORD 'change-me';\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO analyst_ro;",
+};
+
+export const SAVED_CONNECTION: ConnectionPublic = {
+  connection_id: CONNECTION_ID,
+  engine: "postgres",
+  name: "Warehouse",
+  host: "db.example.com",
+  port: 5432,
+  database: "analytics",
+  username: "analyst_ro",
+  schema: "public",
+  tls_mode: "verify-full",
+  notes: "Revenue = paid invoices.",
+  usable: true,
+  checks: ALL_CHECKS_PASS,
+  checked_at: "2026-12-01T09:00:00+00:00",
+  table_count: 2,
+  skipped_tables: [],
+  created_at: "2026-12-01T09:00:00+00:00",
+  deleted_at: null,
+  purge_at: null,
+};
+
+export const CATALOG: ConnectionCatalog = {
+  schema: "public",
+  skipped: [],
+  tables: [
+    {
+      name: "invoices", approx_rows: 1200, description: "", kind: "table", keys: ["PRIMARY KEY (invoice_id)"],
+      columns: [["invoice_id", "integer", false, ""], ["amount", "numeric", true, ""]],
+    },
+    { name: "paid_invoices", approx_rows: -1, description: "", kind: "view", keys: [], columns: [["invoice_id", "integer", true, ""]] },
+  ],
+};
+
 export interface FakeApiOptions {
   /** Chunks streamed for POST /api/chat. */
   chat?: Chunk[];
@@ -129,10 +195,19 @@ export interface FakeApiOptions {
   replays?: boolean;
   /** The signed-in account has already entered the access code. */
   liveAccess?: boolean;
+  /** Saved databases (GET /api/connections); "disabled" = no encryption key on the server. */
+  connections?: ConnectionPublic[] | "disabled";
+  /** What POST /api/connections/test and /refresh answer. */
+  connectionReport?: TestReport;
+  /** POST /api/connections is refused with this report (422). */
+  createRejected?: TestReport;
 }
 
 export function createFakeApi(options: FakeApiOptions = {}) {
   const requests: RecordedRequest[] = [];
+  const connectionsOff = options.connections === "disabled";
+  const connections: ConnectionPublic[] =
+    options.connections === "disabled" ? [] : (options.connections ?? []).map((c) => ({ ...c }));
   let liveAccess = options.liveAccess ?? false;
   const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", ...headers } });
@@ -156,7 +231,9 @@ export function createFakeApi(options: FakeApiOptions = {}) {
       return json({ ...REPLAY_SUMMARY, runs: [replayRun] });
     if (url.pathname === "/api/suggestions" && method === "POST") return new Response(null, { status: 204 });
     const signedIn = headers.get("authorization") === `Bearer ${CLERK_TOKEN}`;
-    const authed = ["/api/me", "/api/access", "/api/threads", "/api/chat"].includes(url.pathname);
+    const authed =
+      ["/api/me", "/api/access", "/api/threads", "/api/chat"].includes(url.pathname) ||
+      url.pathname.startsWith("/api/connections");
     if (authed && !signedIn) return json({ detail: "Sign in to continue." }, 401);
     if (url.pathname === "/api/me")
       return json({ user_id: "u_0123456789abcdef01234567", live_access: liveAccess, live_runs_enabled: true });
@@ -166,6 +243,61 @@ export function createFakeApi(options: FakeApiOptions = {}) {
       return json({ live_access: true });
     }
     if (url.pathname === "/api/threads" && method === "GET") return json({ threads: options.threads ?? [] });
+    if (url.pathname.startsWith("/api/connections")) {
+      const needsLive = method === "POST" && !url.pathname.endsWith("/restore");
+      if (url.pathname === "/api/connections" && method === "GET")
+        return json(
+          connectionsOff
+            ? { enabled: false, trash_days: 7, connections: [] }
+            : { enabled: true, trash_days: 7, max_connections: 5, connections },
+        );
+      if (connectionsOff) return json({ detail: "Connecting your own database is not enabled on this server." }, 503);
+      if (needsLive && !liveAccess) return json({ detail: "Enter the access code to run live questions." }, 403);
+      const report = options.connectionReport ?? OK_REPORT;
+      if (url.pathname === "/api/connections/test" && method === "POST") return json(report);
+      if (url.pathname === "/api/connections" && method === "POST") {
+        if (options.createRejected)
+          return json({ detail: options.createRejected.message, report: options.createRejected }, 422);
+        const input = body as Record<string, unknown>;
+        const created: ConnectionPublic = {
+          ...SAVED_CONNECTION,
+          connection_id: "0a1b2c3d-0000-4000-8000-000000000001",
+          name: String(input.name),
+          host: String(input.host),
+          database: String(input.database),
+          notes: String(input.notes ?? ""),
+        };
+        connections.push(created);
+        return json({ connection: created }, 201);
+      }
+      const match = /^\/api\/connections\/([0-9a-f-]{36})(\/(refresh|restore))?$/.exec(url.pathname);
+      const found = match ? connections.find((c) => c.connection_id === match[1]) : undefined;
+      if (!match || !found) return json({ detail: "Data source not found." }, 404);
+      const action = match[3];
+      if (!action && method === "GET") {
+        if (found.deleted_at) return json({ detail: "Data source not found." }, 404);
+        return json({ connection: found, catalog: CATALOG });
+      }
+      if (!action && method === "PATCH") {
+        Object.assign(found, body as object);
+        return json({ connection: found });
+      }
+      if (!action && method === "DELETE") {
+        found.deleted_at = "2026-12-01T10:00:00+00:00";
+        found.purge_at = "2026-12-08T10:00:00+00:00";
+        return json({ connection: found });
+      }
+      if (action === "refresh" && method === "POST") {
+        found.usable = report.ok;
+        found.checks = report.checks;
+        return json(report);
+      }
+      if (action === "restore" && method === "POST") {
+        found.deleted_at = null;
+        found.purge_at = null;
+        return new Response(null, { status: 204 });
+      }
+    }
     if (url.pathname === "/api/chat" && method === "POST") {
       if (!liveAccess) return json({ detail: "Enter the access code to run live questions." }, 403);
       if (options.chatStatus) return json({ detail: options.chatStatus.detail }, options.chatStatus.status);

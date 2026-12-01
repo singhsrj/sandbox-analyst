@@ -12,6 +12,7 @@ import {
   getExamples,
   getReplay,
   getThread,
+  listConnections,
   listReplays,
   listThreads,
 } from "@/lib/api";
@@ -19,11 +20,13 @@ import { THREAD_ID_PATTERN } from "@/lib/config";
 import { loadLayout, saveLayout } from "@/lib/panel-layout";
 import { SAMPLE_DATASET } from "@/lib/profile";
 import { runsToMessages } from "@/lib/replay";
-import type { AnalystMessage, ReplaySummary, ThreadSummary } from "@/lib/types";
+import type { AnalystMessage, ConnectionList, ReplaySummary, ThreadSummary } from "@/lib/types";
 import { AccessDialog } from "./access-dialog";
 import { ChatSession } from "./chat-session";
 import { DataProfilePanel } from "./data-profile-panel";
+import { DataSourcesPanel, type SourcesView } from "./data-sources-panel";
 import { Sidebar } from "./sidebar";
+import { SourceProfilePanel } from "./source-profile-panel";
 
 const FALLBACK_EXAMPLES = [
   "Why did revenue drop in March 2025, and which regions were affected?",
@@ -36,7 +39,12 @@ interface Opened {
   messages: AnalystMessage[];
   /** Set when this is a recorded run (read-only). */
   replay?: ReplaySummary;
+  /** The saved database it asks about; null = the sample data. Fixed after the first question. */
+  connectionId: string | null;
 }
+
+/** What the panel beside the chat shows (both use the same resizable slot). */
+type SidePanel = "profile" | "sources" | null;
 
 const REPLAY_ID = /^[a-z0-9][a-z0-9-]{1,59}$/;
 
@@ -54,7 +62,13 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [signInOpen, setSignInOpen] = useState(false);
   const [signInReason, setSignInReason] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [sidePanel, setSidePanel] = useState<SidePanel>(null);
+  const profileOpen = sidePanel !== null;
+  const [sourcesView, setSourcesView] = useState<SourcesView>({ kind: "list" });
+  const [connections, setConnections] = useState<ConnectionList | null>(null);
+  const [connectionsError, setConnectionsError] = useState<string | null>(null);
+  // The source picked for the last new question, offered again for the next one.
+  const preferredSource = useRef<string | null>(null);
   const isDesktop = useMediaQuery("(min-width: 768px)");
   // The resizable layout depends on widths saved in this browser, so it is drawn only after
   // hydration; the server's HTML cannot know them.
@@ -86,7 +100,7 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   const startNew = useCallback(() => {
     setLoadError(null);
-    setOpened({ id: nanoid(16), messages: [] });
+    setOpened({ id: nanoid(16), messages: [], connectionId: preferredSource.current });
     setMenuOpen(false);
     try {
       window.history.replaceState(null, "", window.location.pathname);
@@ -100,8 +114,8 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       setMenuOpen(false);
       setLoadError(null);
       try {
-        const { runs } = await getThread(id);
-        setOpened({ id, messages: await runsToMessages(runs) });
+        const { thread, runs } = await getThread(id);
+        setOpened({ id, messages: await runsToMessages(runs), connectionId: thread.connection_id ?? null });
         window.history.replaceState(null, "", `?t=${id}`);
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : "Could not open that conversation.");
@@ -118,7 +132,7 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       try {
         const replay = await getReplay(id);
         const { runs, ...summary } = replay;
-        setOpened({ id: `replay-${id}`, messages: await runsToMessages(runs), replay: summary });
+        setOpened({ id: `replay-${id}`, messages: await runsToMessages(runs), replay: summary, connectionId: null });
         window.history.replaceState(null, "", `?replay=${id}`);
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : "Could not open that recorded run.");
@@ -133,6 +147,19 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       setThreads(await listThreads());
     } catch {
       /* the list stays as it was; a 401 surfaces on the next action */
+    }
+  }, []);
+
+  const refreshConnections = useCallback(async () => {
+    try {
+      const list = await listConnections();
+      setConnections(list);
+      setConnectionsError(null);
+      const usable = list.connections.some((c) => c.connection_id === preferredSource.current && c.usable && !c.deleted_at);
+      if (!usable) preferredSource.current = null;
+    } catch (err) {
+      if (!(err instanceof AuthRequiredError))
+        setConnectionsError(err instanceof Error ? err.message : "Could not load your data sources.");
     }
   }, []);
 
@@ -169,6 +196,11 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   useEffect(() => {
     if (!signedIn) return;
+    void Promise.resolve().then(refreshConnections);
+  }, [signedIn, refreshConnections]);
+
+  useEffect(() => {
+    if (!signedIn) return;
     let cancelled = false;
     listThreads()
       .then((list) => {
@@ -187,6 +219,8 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   useEffect(() => {
     if (wasSignedIn.current && !signedIn) {
       setThreads([]);
+      setConnections(null);
+      preferredSource.current = null;
       startNew();
     }
     wasSignedIn.current = signedIn;
@@ -217,6 +251,16 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     }
   }
 
+  // Names for badges, including sources in the recycle bin (their threads are hidden anyway).
+  const sourceNames: Record<string, string> = Object.fromEntries(
+    (connections?.connections ?? []).map((c) => [c.connection_id, c.name]),
+  );
+  const usableSources = (connections?.enabled ? connections.connections : []).filter((c) => c.usable && !c.deleted_at);
+  const openSources = (connectionId?: string) => {
+    setSourcesView(connectionId ? { kind: "details", id: connectionId } : { kind: "list" });
+    setSidePanel("sources");
+  };
+
   async function handleDelete(id: string) {
     if (!window.confirm("Delete this conversation and its files? This cannot be undone.")) return;
     try {
@@ -235,11 +279,18 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       onSelectThread={(id) => void openThread(id)}
       onNewThread={startNew}
       onDeleteThread={(id) => void handleDelete(id)}
-      profileOpen={profileOpen}
+      profileOpen={sidePanel === "profile"}
       onToggleProfile={() => {
         setMenuOpen(false);
-        setProfileOpen((open) => !open);
+        setSidePanel((open) => (open === "profile" ? null : "profile"));
       }}
+      sourcesOpen={sidePanel === "sources"}
+      onToggleSources={() => {
+        setMenuOpen(false);
+        setSourcesView({ kind: "list" });
+        setSidePanel((open) => (open === "sources" ? null : "sources"));
+      }}
+      sourceNames={sourceNames}
       signedIn={signedIn}
       liveAccess={liveAccess}
       onRequestSignIn={openSignIn}
@@ -269,6 +320,14 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           onNeedSignIn={requestSignIn}
           onTurnFinished={() => void refreshThreads()}
           onOpenMenu={() => setMenuOpen(true)}
+          connectionId={opened.connectionId}
+          sourceName={opened.connectionId ? (sourceNames[opened.connectionId] ?? "your database") : null}
+          sources={usableSources}
+          onChangeSource={(connectionId) => {
+            preferredSource.current = connectionId;
+            setOpened((current) => (current ? { ...current, connectionId } : current));
+          }}
+          onOpenSources={openSources}
           fetchImpl={fetchImpl}
         />
       ) : (
@@ -278,7 +337,29 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       )}
     </main>
   );
-  const profile = <DataProfilePanel dataset={SAMPLE_DATASET} onClose={() => setProfileOpen(false)} />;
+  const closePanel = () => setSidePanel(null);
+  const profile =
+    sidePanel === "sources" ? (
+      <DataSourcesPanel
+        list={connections}
+        listError={connectionsError}
+        signedIn={signedIn}
+        canRunLive={liveAccess}
+        view={sourcesView}
+        onViewChange={setSourcesView}
+        onRequestSignIn={openSignIn}
+        onNeedAccess={requestSignIn}
+        onChanged={() => {
+          void refreshConnections();
+          void refreshThreads();
+        }}
+        onClose={closePanel}
+      />
+    ) : opened?.connectionId ? (
+      <SourceProfilePanel connectionId={opened.connectionId} onClose={closePanel} />
+    ) : (
+      <DataProfilePanel dataset={SAMPLE_DATASET} onClose={closePanel} />
+    );
 
   return (
     <div className="flex h-dvh w-full overflow-hidden">
@@ -315,7 +396,12 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         <>
           {chat}
           {profileOpen ? (
-            <div className="fixed inset-0 z-30" role="dialog" aria-modal="true" aria-label="Data profile">
+            <div
+              className="fixed inset-0 z-30"
+              role="dialog"
+              aria-modal="true"
+              aria-label={sidePanel === "sources" ? "Data sources" : "Data profile"}
+            >
               {profile}
             </div>
           ) : null}

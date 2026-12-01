@@ -1,7 +1,7 @@
 "use client";
 
 import { UserButton } from "@clerk/nextjs";
-import { ChartColumnIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ChartColumnIcon, DatabaseIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
 import type { ThreadSummary } from "@/lib/types";
@@ -17,6 +17,11 @@ interface SidebarProps {
   /** The data profile panel is open beside the chat. */
   profileOpen: boolean;
   onToggleProfile: () => void;
+  /** The data sources panel (your own databases) is open beside the chat. */
+  sourcesOpen: boolean;
+  onToggleSources: () => void;
+  /** Names of saved databases by id, for the badge on their conversations. */
+  sourceNames: Record<string, string>;
   signedIn: boolean;
   /** Signed in and the access code entered. */
   liveAccess: boolean;
@@ -53,6 +58,15 @@ export function Sidebar(props: SidebarProps) {
           <ChartColumnIcon aria-hidden="true" />
           Data profile
         </Button>
+        <Button
+          variant="ghost"
+          className="w-full justify-start aria-pressed:bg-sidebar-accent aria-pressed:font-medium"
+          onClick={props.onToggleSources}
+          aria-pressed={props.sourcesOpen}
+        >
+          <DatabaseIcon aria-hidden="true" />
+          Data sources
+        </Button>
       </div>
 
       <h2 className="border-b px-4 pb-2 text-xs font-medium text-muted-foreground">History</h2>
@@ -86,7 +100,7 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
-function ThreadList({ threads, activeThreadId, onSelectThread, onDeleteThread, signedIn, onRequestSignIn }: SidebarProps) {
+function ThreadList({ threads, activeThreadId, onSelectThread, onDeleteThread, signedIn, onRequestSignIn, sourceNames }: SidebarProps) {
   if (!signedIn) {
     return (
       <p className="p-4 text-sm text-muted-foreground">
@@ -113,7 +127,19 @@ function ThreadList({ threads, activeThreadId, onSelectThread, onDeleteThread, s
             )}
           >
             <span className="line-clamp-2 text-sm">{thread.title}</span>
-            <span className="text-xs text-muted-foreground">{formatRelative(thread.updated_at)}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {thread.connection_id ? (
+                <>
+                  <DatabaseIcon className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    <span className="sr-only">Asks about </span>
+                    {sourceNames[thread.connection_id] ?? "your database"}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                </>
+              ) : null}
+              <span className="shrink-0">{formatRelative(thread.updated_at)}</span>
+            </span>
           </button>
           <Button
             variant="ghost"
