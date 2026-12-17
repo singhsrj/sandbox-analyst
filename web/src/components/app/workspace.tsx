@@ -25,6 +25,7 @@ import { AccessDialog } from "./access-dialog";
 import { ChatSession } from "./chat-session";
 import { DataProfilePanel } from "./data-profile-panel";
 import { DataSourcesPanel, type SourcesView } from "./data-sources-panel";
+import { ProfileSourceChooser } from "./profile-source-chooser";
 import { Sidebar } from "./sidebar";
 import { SourceProfilePanel } from "./source-profile-panel";
 
@@ -67,6 +68,9 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [sourcesView, setSourcesView] = useState<SourcesView>({ kind: "list" });
   const [connections, setConnections] = useState<ConnectionList | null>(null);
   const [connectionsError, setConnectionsError] = useState<string | null>(null);
+  // What the Data profile shows when the person picked something other than the conversation's
+  // own source. Tied to the conversation, so opening another one follows that one again.
+  const [profileChoice, setProfileChoice] = useState<{ threadId: string; source: string | null } | null>(null);
   // The source picked for the last new question, offered again for the next one.
   const preferredSource = useRef<string | null>(null);
   const isDesktop = useMediaQuery("(min-width: 768px)");
@@ -256,6 +260,24 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     (connections?.connections ?? []).map((c) => [c.connection_id, c.name]),
   );
   const usableSources = (connections?.enabled ? connections.connections : []).filter((c) => c.usable && !c.deleted_at);
+  // The Data profile follows the conversation's source unless the person picked another one.
+  const savedSources = (connections?.enabled ? connections.connections : []).filter((c) => !c.deleted_at);
+  const picked = profileChoice && profileChoice.threadId === opened?.id ? profileChoice.source : opened?.connectionId ?? null;
+  const profileSource = picked && savedSources.some((c) => c.connection_id === picked) ? picked : null;
+  const profileChooser =
+    savedSources.length > 0 && opened ? (
+      <ProfileSourceChooser
+        value={profileSource}
+        sources={savedSources}
+        onChange={(source) => setProfileChoice({ threadId: opened.id, source })}
+      />
+    ) : null;
+  // "Ask about this database": a new conversation already pointed at it.
+  const askAbout = (connectionId: string) => {
+    preferredSource.current = connectionId;
+    startNew();
+    setSidePanel(null);
+  };
   const openSources = (connectionId?: string) => {
     setSourcesView(connectionId ? { kind: "details", id: connectionId } : { kind: "list" });
     setSidePanel("sources");
@@ -353,12 +375,13 @@ export function Workspace({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           void refreshConnections();
           void refreshThreads();
         }}
+        onAsk={askAbout}
         onClose={closePanel}
       />
-    ) : opened?.connectionId ? (
-      <SourceProfilePanel connectionId={opened.connectionId} onClose={closePanel} />
+    ) : profileSource ? (
+      <SourceProfilePanel key={profileSource} connectionId={profileSource} onClose={closePanel} chooser={profileChooser} />
     ) : (
-      <DataProfilePanel dataset={SAMPLE_DATASET} onClose={closePanel} />
+      <DataProfilePanel dataset={SAMPLE_DATASET} onClose={closePanel} chooser={profileChooser} />
     );
 
   return (

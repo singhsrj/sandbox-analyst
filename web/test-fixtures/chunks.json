@@ -228,7 +228,9 @@
     "empty_reply_nudges": 0,
     "unverified_file_claims": [],
     "sql_queries": 1,
-    "approval_mode": "normal"
+    "approval_mode": "normal",
+    "timezone": "UTC",
+    "data_source": "sample"
    }
   },
   {
@@ -467,7 +469,9 @@
     "empty_reply_nudges": 0,
     "unverified_file_claims": [],
     "sql_queries": 1,
-    "approval_mode": "normal"
+    "approval_mode": "normal",
+    "timezone": "UTC",
+    "data_source": "sample"
    }
   },
   {
@@ -544,7 +548,9 @@
     "empty_reply_nudges": 0,
     "unverified_file_claims": [],
     "sql_queries": 1,
-    "approval_mode": "normal"
+    "approval_mode": "normal",
+    "timezone": "UTC",
+    "data_source": "sample"
    }
   },
   {
@@ -619,7 +625,9 @@
     "empty_reply_nudges": 0,
     "unverified_file_claims": [],
     "sql_queries": 1,
-    "approval_mode": "normal"
+    "approval_mode": "normal",
+    "timezone": "UTC",
+    "data_source": "sample"
    }
   },
   {
@@ -696,7 +704,9 @@
     "empty_reply_nudges": 0,
     "unverified_file_claims": [],
     "sql_queries": 1,
-    "approval_mode": "normal"
+    "approval_mode": "normal",
+    "timezone": "UTC",
+    "data_source": "sample"
    }
   },
   {
@@ -773,7 +783,9 @@
     "empty_reply_nudges": 0,
     "unverified_file_claims": [],
     "sql_queries": 1,
-    "approval_mode": "normal"
+    "approval_mode": "normal",
+    "timezone": "UTC",
+    "data_source": "sample"
    }
   },
   {

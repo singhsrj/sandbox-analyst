@@ -283,6 +283,65 @@ describe("Choosing the data source of a conversation", () => {
     expect(await panel.findByRole("button", { name: /run the check again/i })).toBeInTheDocument();
   });
 
+  it("'Ask about this database' starts a new conversation pointed at it", async () => {
+    const user = userEvent.setup();
+    clerk.signIn();
+    mount({ connections: [SAVED_CONNECTION], liveAccess: true });
+    const panel = await openSources(user);
+    await user.click(await panel.findByRole("button", { name: /warehouse/i }));
+    await user.click(await panel.findByRole("button", { name: /ask about this database/i }));
+
+    expect(await screen.findByRole("heading", { name: /ask a question about warehouse/i })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /data source/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /data source/i })).toHaveTextContent("Warehouse");
+    await user.type(screen.getByRole("textbox", { name: /your question/i }), "How many invoices?{Enter}");
+    await waitFor(() => expect(chatRequests()).toHaveLength(1));
+    expect(chatRequests()[0].body).toMatchObject({ connection_id: CONNECTION_ID });
+  });
+
+  it("a database that failed its check cannot be asked about", async () => {
+    const user = userEvent.setup();
+    clerk.signIn();
+    mount({ connections: [{ ...SAVED_CONNECTION, usable: false }], liveAccess: true });
+    const panel = await openSources(user);
+    await user.click(await panel.findByRole("button", { name: /warehouse/i }));
+    expect(await panel.findByText(/cannot be asked about/i)).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: /ask about this database/i })).not.toBeInTheDocument();
+  });
+
+  it("the data profile can switch between the sample and a saved database", async () => {
+    const user = userEvent.setup();
+    clerk.signIn();
+    mount({ connections: [SAVED_CONNECTION], liveAccess: true });
+    await user.click(await screen.findByRole("button", { name: /data profile/i }));
+    const region = () => within(screen.getByRole("region", { name: /data profile/i }));
+    // Follows the conversation: a new one asks about the sample.
+    expect(await region().findByText(/orders from a synthetic shop/i)).toBeInTheDocument();
+    const chooser = await region().findByRole("combobox", { name: /data to profile/i });
+    expect(chooser).toHaveTextContent("Sample data");
+
+    await user.click(chooser);
+    await user.click(await screen.findByRole("option", { name: "Warehouse" }));
+    expect(await region().findByRole("table", { name: /columns of invoices/i })).toBeInTheDocument();
+    // Only the profile changed: the conversation still asks about the sample.
+    expect(screen.getByRole("combobox", { name: /data source/i })).toHaveTextContent("Sample data");
+
+    await user.click(region().getByRole("combobox", { name: /data to profile/i }));
+    await user.click(await screen.findByRole("option", { name: "Sample data" }));
+    expect(await region().findByText(/orders from a synthetic shop/i)).toBeInTheDocument();
+  });
+
+  it("the data profile offers no chooser to someone without saved databases", async () => {
+    const user = userEvent.setup();
+    clerk.signIn();
+    mount({ connections: [], liveAccess: true });
+    await waitFor(() => expect(sent("/api/connections", "GET")).toHaveLength(1));
+    await user.click(await screen.findByRole("button", { name: /data profile/i }));
+    const panel = within(await screen.findByRole("region", { name: /data profile/i }));
+    expect(await panel.findByText(/orders from a synthetic shop/i)).toBeInTheDocument();
+    expect(panel.queryByRole("combobox", { name: /data to profile/i })).not.toBeInTheDocument();
+  });
+
   it("history marks conversations about a user's database", async () => {
     clerk.signIn();
     mount({
