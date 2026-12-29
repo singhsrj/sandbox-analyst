@@ -15,7 +15,16 @@ type Loaded =
  * The "Data profile" slot when the conversation asks about the person's own database. There is no
  * statistical profile for those yet, so it lists the tables the analyst can query.
  */
-export function SourceProfilePanel({ connectionId, onClose }: { connectionId: string; onClose: () => void }) {
+export function SourceProfilePanel({
+  connectionId,
+  onClose,
+  chooser,
+}: {
+  connectionId: string;
+  onClose: () => void;
+  /** Shown under the header: switch to the sample or another database. */
+  chooser?: React.ReactNode;
+}) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
 
   useEffect(() => {
@@ -52,6 +61,7 @@ export function SourceProfilePanel({ connectionId, onClose }: { connectionId: st
           <XIcon />
         </Button>
       </header>
+      {chooser}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
         {!current ? (
           <p role="status" className="text-sm text-muted-foreground">

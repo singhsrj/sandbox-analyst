@@ -1,5 +1,6 @@
 "use client";
 
+import { MessageSquarePlusIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,11 +24,13 @@ interface ConnectionDetailsProps {
   /** Something about it changed (name, checks, table count): reload the list. */
   onChanged: () => void;
   onDelete: (connection: ConnectionPublic) => void;
+  /** Start a new conversation that asks about this database. */
+  onAsk?: (connection: ConnectionPublic) => void;
 }
 
 type Loaded = { connection: ConnectionPublic; catalog: ConnectionCatalog };
 
-export function ConnectionDetails({ connectionId, canRunLive, onNeedAccess, onChanged, onDelete }: ConnectionDetailsProps) {
+export function ConnectionDetails({ connectionId, canRunLive, onNeedAccess, onChanged, onDelete, onAsk }: ConnectionDetailsProps) {
   const id = useId();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -144,6 +147,17 @@ export function ConnectionDetails({ connectionId, canRunLive, onNeedAccess, onCh
         </p>
         {connection.notes && !editing ? (
           <p className="text-sm leading-6 whitespace-pre-wrap">{connection.notes}</p>
+        ) : null}
+        {onAsk && connection.usable ? (
+          <Button className="mt-1 w-fit" onClick={() => onAsk(connection)}>
+            <MessageSquarePlusIcon aria-hidden="true" />
+            Ask about this database
+          </Button>
+        ) : null}
+        {!connection.usable ? (
+          <p className="text-sm text-destructive">
+            It failed its last check, so it cannot be asked about. Fix the user&apos;s rights, then run the check again.
+          </p>
         ) : null}
       </section>
 
