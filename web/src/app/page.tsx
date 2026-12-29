@@ -319,7 +319,7 @@ function Footer() {
     <footer className="border-t">
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
         <span>
-          <span className="marked font-semibold text-foreground">SandboxAnalyst</span> · synthetic
+          <Link href="/" className="marked font-semibold text-foreground">SandboxAnalyst</Link> · synthetic
           e-commerce data, real safeguards
         </span>
         <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-2">

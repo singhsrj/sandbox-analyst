@@ -3,6 +3,7 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { DatabaseIcon, MenuIcon } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Conversation,
@@ -250,7 +251,13 @@ export function ChatSession({
           <Button variant="ghost" size="icon-sm" onClick={onOpenMenu} aria-label="Open menu">
             <MenuIcon />
           </Button>
-          <span className="marked text-sm font-semibold">SandboxAnalyst</span>
+          <Link
+            href="/"
+            aria-label="SandboxAnalyst home"
+            className="marked text-sm font-semibold rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            SandboxAnalyst
+          </Link>
         </header>
 
         <ApprovalContext.Provider value={approvals}>
