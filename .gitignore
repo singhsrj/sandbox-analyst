@@ -30,3 +30,5 @@ runs/
 crash.log
 tfplan
 *.tfplan
+.neon
+node_modules/

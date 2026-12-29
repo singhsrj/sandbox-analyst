@@ -46,6 +46,14 @@ afterEach(() => {
 });
 
 describe("Workspace", () => {
+  it("links the sidebar and mobile brand to the home page", async () => {
+    mount();
+    await screen.findByRole("region", { name: "Conversation" });
+    const links = screen.getAllByRole("link", { name: "SandboxAnalyst home" });
+    expect(links).toHaveLength(2);
+    for (const link of links) expect(link).toHaveAttribute("href", "/");
+  });
+
   it("shows the example questions from the API without asking for a code", async () => {
     mount();
     expect(await screen.findByRole("heading", { name: /ask a question about the shop/i })).toBeInTheDocument();

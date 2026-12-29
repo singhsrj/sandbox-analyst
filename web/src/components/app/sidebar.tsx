@@ -2,6 +2,7 @@
 
 import { UserButton } from "@clerk/nextjs";
 import { ChartColumnIcon, DatabaseIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
 import type { ThreadSummary } from "@/lib/types";
@@ -35,7 +36,13 @@ export function Sidebar(props: SidebarProps) {
     <nav aria-label="Workspace" className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         <div className="flex items-center gap-2">
-          <span className="marked text-base font-semibold tracking-tight">SandboxAnalyst</span>
+          <Link
+            href="/"
+            aria-label="SandboxAnalyst home"
+            className="marked text-base font-semibold tracking-tight rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            SandboxAnalyst
+          </Link>
         </div>
         {props.onClose ? (
           <Button variant="ghost" size="icon-sm" onClick={props.onClose} aria-label="Close menu">
