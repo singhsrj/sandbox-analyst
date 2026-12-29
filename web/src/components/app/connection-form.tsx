@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { parsePostgresUrl } from "@/lib/postgres-url";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -82,6 +83,8 @@ function toInput(values: Values): ConnectionInput {
 export function ConnectionForm({ canRunLive, onNeedAccess, onSaved, onCancel }: ConnectionFormProps) {
   const id = useId();
   const [values, setValues] = useState<Values>(EMPTY);
+  const [uri, setUri] = useState("");
+  const [advanced, setAdvanced] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
@@ -89,8 +92,24 @@ export function ConnectionForm({ canRunLive, onNeedAccess, onSaved, onCancel }: 
   const [error, setError] = useState<string | null>(null);
 
   const errors = validateConnection(values);
-  const valid = Object.keys(errors).length === 0;
+  const parsed = uri ? parsePostgresUrl(uri) : null;
+  const invalidUri = !!uri && !parsed;
+  const valid = !invalidUri && Object.keys(errors).length === 0;
+
+  function changeUri(raw: string) {
+    const next = parsePostgresUrl(raw);
+    setUri(raw);
+    setValues(({ name, notes, schema }) => ({
+      ...EMPTY, name, notes, schema, ...next?.fields,
+    }));
+    setReport(null);
+    setError(null);
+    setShowErrors(false);
+  }
+
   const set = (field: keyof Values) => (value: string) => {
+    if (field !== "name" && field !== "notes" && field !== "schema") setUri("");
+    setError(null);
     setValues((current) => ({ ...current, [field]: value }));
     setReport(null); // the last result no longer describes these settings
   };
@@ -107,6 +126,9 @@ export function ConnectionForm({ canRunLive, onNeedAccess, onSaved, onCancel }: 
 
   async function run(kind: "test" | "save") {
     setShowErrors(true);
+    if (!invalidUri && Object.keys(errors).some((key) => !["name", "notes"].includes(key))) {
+      setAdvanced(true);
+    }
     if (!valid || busy) return;
     if (kind === "save" && !consent) return;
     if (!canRunLive) {
@@ -175,36 +197,72 @@ export function ConnectionForm({ canRunLive, onNeedAccess, onSaved, onCancel }: 
       </p>
 
       {field("name", "Name", { maxLength: 60, placeholder: "Production replica" })}
-      <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
-        {field("host", "Host", { placeholder: "db.example.com", autoComplete: "off", spellCheck: false })}
-        {field("port", "Port", { inputMode: "numeric" })}
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {field("database", "Database", { autoComplete: "off", spellCheck: false })}
-        {field("schema", "Schema", { autoComplete: "off", spellCheck: false })}
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {field("username", "User", { autoComplete: "off", spellCheck: false })}
-        {field("password", "Password", { type: "password", autoComplete: "new-password" })}
+      <div className="grid min-w-0 gap-1.5">
+        <label htmlFor={`${id}-uri`} className="text-sm font-medium">Connection string</label>
+        <Input
+          id={`${id}-uri`}
+          type="password"
+          autoComplete="new-password"
+          spellCheck={false}
+          placeholder="postgresql://user:password@host/db"
+          value={uri}
+          onChange={(e) => changeUri(e.target.value)}
+          aria-invalid={invalidUri || undefined}
+          aria-describedby={`${id}-uri-hint`}
+        />
+        <p id={`${id}-uri-hint`} aria-live="polite"
+          className={invalidUri ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+          {invalidUri
+            ? "Use a PostgreSQL URL with a user, password, host and database. Encode special characters and use encrypted connections."
+            : parsed
+              ? "Details filled in. Certificate verification is on. Review or edit them in Advanced settings."
+              : "Paste a read-only PostgreSQL URL or enter the details in Advanced settings."}
+        </p>
+        {parsed?.extraOptions && (
+          <p className="text-xs text-muted-foreground">
+            Only connection fields are imported. Extra driver options such as channel_binding are not applied.
+          </p>
+        )}
       </div>
 
-      <div className="grid gap-1.5">
-        <label id={`${id}-tls-label`} className="text-sm font-medium">
-          Encryption
-        </label>
-        <Select value={values.tls_mode} onValueChange={(v) => set("tls_mode")(v as TlsMode)}>
-          <SelectTrigger aria-labelledby={`${id}-tls-label`} aria-describedby={`${id}-tls-hint`} className="w-full rounded-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="verify-full">Verify certificate (recommended)</SelectItem>
-            <SelectItem value="require">Encrypt only</SelectItem>
-          </SelectContent>
-        </Select>
-        <p id={`${id}-tls-hint`} className="text-xs text-muted-foreground">
-          {TLS_HELP[values.tls_mode]}
-        </p>
-      </div>
+      <details open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}
+        className="min-w-0 rounded-sm border">
+        <summary className="cursor-pointer rounded-sm p-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
+          Advanced settings
+        </summary>
+        <div className="grid gap-4 px-3 pb-3">
+          <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
+            {field("host", "Host", { placeholder: "db.example.com", autoComplete: "off", spellCheck: false })}
+            {field("port", "Port", { inputMode: "numeric" })}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {field("database", "Database", { autoComplete: "off", spellCheck: false })}
+            {field("schema", "Schema", { autoComplete: "off", spellCheck: false })}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {field("username", "User", { autoComplete: "off", spellCheck: false })}
+            {field("password", "Password", { type: "password", autoComplete: "new-password" })}
+          </div>
+
+          <div className="grid gap-1.5">
+            <label id={`${id}-tls-label`} className="text-sm font-medium">
+              Encryption
+            </label>
+            <Select value={values.tls_mode} onValueChange={(v) => set("tls_mode")(v as TlsMode)}>
+              <SelectTrigger aria-labelledby={`${id}-tls-label`} aria-describedby={`${id}-tls-hint`} className="w-full rounded-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="verify-full">Verify certificate (recommended)</SelectItem>
+                <SelectItem value="require">Encrypt only</SelectItem>
+              </SelectContent>
+            </Select>
+            <p id={`${id}-tls-hint`} className="text-xs text-muted-foreground">
+              {TLS_HELP[values.tls_mode]}
+            </p>
+          </div>
+        </div>
+      </details>
 
       <div className="grid gap-1.5">
         <label htmlFor={`${id}-notes`} className="text-sm font-medium">

@@ -40,6 +40,7 @@ async function openSources(user: User) {
 
 async function fillForm(user: User, panel: ReturnType<typeof within>) {
   await user.type(panel.getByLabelText("Name"), "Warehouse");
+  await user.click(panel.getByText("Advanced settings"));
   await user.type(panel.getByLabelText("Host"), "db.example.com");
   await user.type(panel.getByLabelText("Database"), "analytics");
   await user.type(panel.getByLabelText("User"), "analyst");
@@ -89,6 +90,37 @@ describe("Data sources panel", () => {
     expect(panel.getByRole("list", { name: /safety checks/i })).toBeInTheDocument();
     await user.click(panel.getByRole("button", { name: "paid_invoices" }));
     expect(panel.getByText(/view · row count unknown/i)).toBeInTheDocument();
+  });
+
+  it("imports a masked URL, blocks invalid replacements and uses advanced edits", async () => {
+    const user = userEvent.setup();
+    clerk.signIn();
+    mount({ connections: [], liveAccess: true });
+    const panel = await openSources(user);
+    await user.click(await panel.findByRole("button", { name: /add a database/i }));
+    await user.type(panel.getByLabelText("Name"), "Passenger data");
+    const input = panel.getByLabelText("Connection string");
+    expect(input).toHaveAttribute("type", "password");
+    const uri = "postgresql://reader:p%40ss@db.example.com:6432/trips?sslmode=require";
+    await user.click(input);
+    await user.paste(uri);
+    const test = panel.getByRole("button", { name: /test connection/i });
+    await user.click(test);
+    expect(sent("/api/connections/test")[0].body).toMatchObject({
+      host: "db.example.com", port: 6432, username: "reader", password: "p@ss",
+      database: "trips", schema: "public", tls_mode: "verify-full",
+    });
+    await user.clear(input);
+    await user.paste("invalid");
+    await user.click(test);
+    expect(sent("/api/connections/test")).toHaveLength(1);
+    await user.clear(input);
+    await user.paste(uri);
+    await user.click(panel.getByText("Advanced settings"));
+    await user.type(panel.getByLabelText("Database"), "_new");
+    await user.click(panel.getByRole("checkbox"));
+    await user.click(panel.getByRole("button", { name: /^save$/i }));
+    expect(sent("/api/connections")[0].body).toMatchObject({ database: "trips_new", password: "p@ss" });
   });
 
   it("checks the form before contacting anything", async () => {
